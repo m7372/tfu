@@ -108,11 +108,13 @@ public class MainActivity extends Activity {
     }
 
     void loadChannels() throws Exception {
-        InputStream in = getAssets().open("channels.b64");
         ByteArrayOutputStream bos = new ByteArrayOutputStream();
         byte[] buf = new byte[8192]; int n;
-        while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
-        in.close();
+        for (int i = 0; i < 6; i++) {
+            InputStream in = getAssets().open("channels" + i + ".b64");
+            while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+            in.close();
+        }
         byte[] gz = Base64.decode(bos.toString("UTF-8"), Base64.DEFAULT);
         GZIPInputStream gin = new GZIPInputStream(new java.io.ByteArrayInputStream(gz));
         ByteArrayOutputStream out = new ByteArrayOutputStream();
