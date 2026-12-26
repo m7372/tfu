@@ -1,9 +1,11 @@
 package com.alameere.fulltv;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Color;
+import android.os.Build;
 import android.os.Bundle;
 import android.text.Editable;
 import android.text.TextWatcher;
@@ -28,6 +30,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.zip.GZIPInputStream;
@@ -37,8 +40,10 @@ public class MainActivity extends Activity {
     final List<JSONObject> all = new ArrayList<>();
     final List<JSONObject> shown = new ArrayList<>();
     final Map<String, Integer> groups = new LinkedHashMap<>();
+    final List<Map.Entry<String, Integer>> groupList = new ArrayList<>();
     String group = "الكل";
     String query = "";
+    String normQuery = "";
     boolean favOnly = false;
     SharedPreferences prefs;
     RecyclerView grid;
@@ -48,6 +53,32 @@ public class MainActivity extends Activity {
 
     int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density); }
 
+    static String txt(JSONObject o, String key) {
+        return o == null || o.isNull(key) ? "" : o.optString(key, "");
+    }
+
+    static String groupOf(JSONObject o) {
+        String g = txt(o, "g");
+        return g.isEmpty() ? "عام" : g;
+    }
+
+    static String norm(String s) {
+        if (s == null) return "";
+        String x = s.toLowerCase(Locale.ROOT);
+        StringBuilder sb = new StringBuilder(x.length());
+        for (int i = 0; i < x.length(); i++) {
+            char c = x.charAt(i);
+            if (c >= 0x064B && c <= 0x065F) continue;
+            if (c == 0x0640) continue;
+            if (c == 'أ' || c == 'إ' || c == 'آ' || c == 'ٱ') c = 'ا';
+            else if (c == 'ى' || c == 'ئ') c = 'ي';
+            else if (c == 'ة') c = 'ه';
+            else if (c == 'ؤ') c = 'و';
+            sb.append(c);
+        }
+        return sb.toString();
+    }
+
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         prefs = getSharedPreferences("fulltv", MODE_PRIVATE);
@@ -55,6 +86,13 @@ public class MainActivity extends Activity {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(BG);
         root.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        if (Build.VERSION.SDK_INT >= 35) {
+            root.setOnApplyWindowInsetsListener((v, insets) -> {
+                android.graphics.Insets bars = insets.getInsets(android.view.WindowInsets.Type.systemBars());
+                v.setPadding(0, bars.top, 0, bars.bottom);
+                return insets;
+            });
+        }
 
         TextView title = new TextView(this);
         title.setText("الأميري فل TV");
@@ -87,7 +125,11 @@ public class MainActivity extends Activity {
         root.addView(search, slp);
         search.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence s, int a, int c, int d) {}
-            public void onTextChanged(CharSequence s, int a, int c, int d) { query = s.toString().trim(); apply(); }
+            public void onTextChanged(CharSequence s, int a, int c, int d) {
+                query = s.toString().trim();
+                normQuery = norm(query);
+                apply();
+            }
             public void afterTextChanged(Editable s) {}
         });
 
@@ -103,7 +145,8 @@ public class MainActivity extends Activity {
         root.addView(spin, new LinearLayout.LayoutParams(-1, dp(48)));
 
         grid = new RecyclerView(this);
-        grid.setLayoutManager(new GridLayoutManager(this, 3));
+        int cols = Math.max(3, getResources().getConfiguration().screenWidthDp / 110);
+        grid.setLayoutManager(new GridLayoutManager(this, cols));
         grid.setPadding(dp(8), 0, dp(8), dp(16));
         adapter = new Adapter();
         grid.setAdapter(adapter);
@@ -113,6 +156,9 @@ public class MainActivity extends Activity {
         new Thread(() -> {
             try {
                 loadChannels();
+                groupList.clear();
+                groupList.addAll(groups.entrySet());
+                groupList.sort((x, y) -> y.getValue() - x.getValue());
                 runOnUiThread(() -> { spin.setVisibility(View.GONE); buildChips(); apply(); });
             } catch (Exception e) {
                 runOnUiThread(() -> { spin.setVisibility(View.GONE); countTv.setText("تعذر تحميل القنوات: " + e.getMessage()); });
@@ -125,18 +171,22 @@ public class MainActivity extends Activity {
         byte[] buf = new byte[8192]; int n;
         for (int i = 0; i < 6; i++) {
             InputStream in = getAssets().open("channels" + i + ".b64");
-            while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
-            in.close();
+            try {
+                while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+            } finally {
+                in.close();
+            }
         }
         byte[] gz = Base64.decode(bos.toString("UTF-8"), Base64.DEFAULT);
-        GZIPInputStream gin = new GZIPInputStream(new java.io.ByteArrayInputStream(gz));
         ByteArrayOutputStream out = new ByteArrayOutputStream();
-        while ((n = gin.read(buf)) > 0) out.write(buf, 0, n);
+        try (GZIPInputStream gin = new GZIPInputStream(new java.io.ByteArrayInputStream(gz))) {
+            while ((n = gin.read(buf)) > 0) out.write(buf, 0, n);
+        }
         JSONArray a = new JSONArray(out.toString("UTF-8"));
         for (int i = 0; i < a.length(); i++) {
             JSONObject c = a.getJSONObject(i);
             all.add(c);
-            String g = c.optString("g", "عام");
+            String g = groupOf(c);
             groups.put(g, groups.containsKey(g) ? groups.get(g) + 1 : 1);
         }
     }
@@ -145,15 +195,55 @@ public class MainActivity extends Activity {
         chips.removeAllViews();
         addChip("الكل");
         addChip("★ المفضلة");
-        List<Map.Entry<String, Integer>> list = new ArrayList<>(groups.entrySet());
-        list.sort((x, y) -> y.getValue() - x.getValue());
-        for (int i = 0; i < Math.min(80, list.size()); i++) addChip(list.get(i).getKey());
+        int max = Math.min(60, groupList.size());
+        boolean selectedInTop = false;
+        for (int i = 0; i < max; i++) {
+            String gname = groupList.get(i).getKey();
+            if (!favOnly && gname.equals(group)) selectedInTop = true;
+            addChip(gname);
+        }
+        if (!favOnly && !"الكل".equals(group) && !selectedInTop) addChip(group);
+        if (groupList.size() > max) {
+            TextView more = new TextView(this);
+            more.setText("كل التصنيفات (" + groupList.size() + ") ▾");
+            more.setTextSize(13); more.setPadding(dp(14), dp(7), dp(14), dp(7));
+            more.setTextColor(Color.BLACK);
+            more.setBackgroundColor(GOLD);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+            lp.setMarginEnd(dp(8));
+            more.setLayoutParams(lp);
+            more.setFocusable(true);
+            more.setOnClickListener(v -> showGroupPicker());
+            chips.addView(more);
+        }
+    }
+
+    void showGroupPicker() {
+        String[] labels = new String[groupList.size()];
+        int checked = -1;
+        for (int i = 0; i < groupList.size(); i++) {
+            Map.Entry<String, Integer> e = groupList.get(i);
+            labels[i] = e.getKey() + "  (" + e.getValue() + ")";
+            if (!favOnly && e.getKey().equals(group)) checked = i;
+        }
+        AlertDialog.Builder b = new AlertDialog.Builder(this);
+        b.setTitle("كل التصنيفات");
+        b.setSingleChoiceItems(labels, checked, (d, which) -> {
+            favOnly = false;
+            group = groupList.get(which).getKey();
+            buildChips();
+            apply();
+            d.dismiss();
+        });
+        b.setNegativeButton("إلغاء", null);
+        b.show();
     }
 
     void addChip(String name) {
         TextView t = new TextView(this);
         t.setText(name); t.setTextSize(13); t.setPadding(dp(14), dp(7), dp(14), dp(7));
-        boolean active = name.equals(group) || (favOnly && name.startsWith("★"));
+        boolean favChip = name.startsWith("★");
+        boolean active = favChip ? favOnly : (!favOnly && name.equals(group));
         t.setTextColor(active ? Color.BLACK : Color.WHITE);
         t.setBackgroundColor(active ? GOLD : CARD);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
@@ -161,27 +251,29 @@ public class MainActivity extends Activity {
         t.setLayoutParams(lp);
         t.setFocusable(true);
         t.setOnClickListener(v -> {
-            if (name.startsWith("★")) { favOnly = true; group = "الكل"; }
+            if (favChip) { favOnly = true; group = "الكل"; }
             else { favOnly = false; group = name; }
             buildChips(); apply();
         });
         chips.addView(t);
     }
 
-    Set<String> favs() { return new HashSet<>(prefs.getStringSet("favs", new HashSet<>())); }
+    Set<String> favs() {
+        Set<String> s = prefs.getStringSet("favs", null);
+        return s == null ? new HashSet<>() : new HashSet<>(s);
+    }
 
     void apply() {
         shown.clear();
         Set<String> f = favs();
-        String q = query.toLowerCase();
         for (JSONObject c : all) {
-            if (favOnly && !f.contains(c.optString("u"))) continue;
-            if (!favOnly && !"الكل".equals(group) && !group.equals(c.optString("g"))) continue;
-            if (!q.isEmpty() && !c.optString("n").toLowerCase().contains(q)) continue;
+            if (favOnly && !f.contains(txt(c, "u"))) continue;
+            if (!favOnly && !"الكل".equals(group) && !group.equals(groupOf(c))) continue;
+            if (!normQuery.isEmpty() && !norm(txt(c, "n")).contains(normQuery)) continue;
             shown.add(c);
-            if (shown.size() >= 900) break;
         }
-        countTv.setText(shown.size() + " قناة");
+        if (shown.isEmpty()) countTv.setText(favOnly ? "لا توجد قنوات مفضلة" : "لا توجد نتائج");
+        else countTv.setText(shown.size() + " قناة");
         adapter.notifyDataSetChanged();
         grid.scrollToPosition(0);
     }
@@ -216,30 +308,37 @@ public class MainActivity extends Activity {
         }
         public void onBindViewHolder(H h, int pos) {
             JSONObject c = shown.get(pos);
-            h.name.setText(c.optString("n"));
-            String logo = c.optString("i");
-            if (logo.startsWith("http")) Glide.with(MainActivity.this).load(logo).into(h.img);
-            else h.img.setImageDrawable(null);
-            boolean fav = favs().contains(c.optString("u"));
+            h.name.setText(txt(c, "n"));
+            String logo = txt(c, "i");
+            if (logo.startsWith("http")) {
+                Glide.with(MainActivity.this).load(logo)
+                        .placeholder(R.drawable.ic_launcher)
+                        .error(R.drawable.ic_launcher)
+                        .into(h.img);
+            } else {
+                h.img.setImageResource(R.drawable.ic_launcher);
+            }
+            boolean fav = favs().contains(txt(c, "u"));
             h.star.setText(fav ? "★" : "☆");
             h.star.setTextColor(fav ? GOLD : 0xFF666666);
             h.star.setOnClickListener(v -> {
                 Set<String> f = favs();
-                if (fav) f.remove(c.optString("u")); else f.add(c.optString("u"));
+                String u = txt(c, "u");
+                if (fav) f.remove(u); else f.add(u);
                 prefs.edit().putStringSet("favs", f).apply();
                 if (favOnly) apply(); else notifyItemChanged(pos);
             });
             h.itemView.setOnClickListener(v -> {
                 Intent i = new Intent(MainActivity.this, PlayerActivity.class);
-                i.putExtra("name", c.optString("n"));
-                i.putExtra("url", c.optString("u"));
-                i.putExtra("ua", c.optString("a"));
-                i.putExtra("referer", c.optString("r"));
+                i.putExtra("name", txt(c, "n"));
+                i.putExtra("url", txt(c, "u"));
+                i.putExtra("ua", txt(c, "a"));
+                i.putExtra("referer", txt(c, "r"));
                 JSONArray alts = new JSONArray();
-                String base = c.optString("n").toLowerCase().replaceAll("[^\\p{L}\\p{N}]", "");
+                String base = norm(txt(c, "n")).replaceAll("[^\\p{L}\\p{N}]", "");
                 for (JSONObject o : all) {
-                    String on = o.optString("n").toLowerCase().replaceAll("[^\\p{L}\\p{N}]", "");
-                    if (on.equals(base) && !o.optString("u").equals(c.optString("u"))) alts.put(o);
+                    String on = norm(txt(o, "n")).replaceAll("[^\\p{L}\\p{N}]", "");
+                    if (!base.isEmpty() && on.equals(base) && !txt(o, "u").equals(txt(c, "u"))) alts.put(o);
                     if (alts.length() >= 8) break;
                 }
                 i.putExtra("alts", alts.toString());

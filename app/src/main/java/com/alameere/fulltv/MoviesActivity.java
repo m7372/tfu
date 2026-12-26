@@ -5,6 +5,7 @@ import android.app.AlertDialog;
 import android.app.ProgressDialog;
 import android.content.Intent;
 import android.graphics.Color;
+import android.os.Build;
 import android.os.Bundle;
 import android.text.Editable;
 import android.text.TextWatcher;
@@ -49,6 +50,13 @@ public class MoviesActivity extends Activity {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(MainActivity.BG);
         root.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        if (Build.VERSION.SDK_INT >= 35) {
+            root.setOnApplyWindowInsetsListener((v, insets) -> {
+                android.graphics.Insets bars = insets.getInsets(android.view.WindowInsets.Type.systemBars());
+                v.setPadding(0, bars.top, 0, bars.bottom);
+                return insets;
+            });
+        }
         TextView title = new TextView(this);
         title.setText("الأفلام والمسلسلات");
         title.setTextColor(MainActivity.GOLD); title.setTextSize(22); title.setGravity(Gravity.CENTER);
@@ -268,9 +276,19 @@ public class MoviesActivity extends Activity {
 
     void stopSniffer() {
         if (sniffer != null) {
-            try { sniffer.stopLoading(); sniffer.destroy(); } catch (Exception ignored) {}
+            try {
+                sniffer.stopLoading();
+                ViewGroup parent = (ViewGroup) sniffer.getParent();
+                if (parent != null) parent.removeView(sniffer);
+                sniffer.destroy();
+            } catch (Exception ignored) {}
             sniffer = null;
         }
+    }
+
+    @Override protected void onDestroy() {
+        stopSniffer();
+        super.onDestroy();
     }
 
     class Adapter extends RecyclerView.Adapter<Adapter.H> {
