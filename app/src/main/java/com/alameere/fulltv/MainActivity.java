@@ -65,6 +65,19 @@ public class MainActivity extends Activity {
         countTv.setTextColor(0xFFAAAAAA); countTv.setTextSize(12); countTv.setGravity(Gravity.CENTER);
         root.addView(countTv);
 
+        TextView moviesBtn = new TextView(this);
+        moviesBtn.setText("🎬 الأفلام والمسلسلات");
+        moviesBtn.setTextColor(Color.BLACK); moviesBtn.setTextSize(16);
+        moviesBtn.setGravity(Gravity.CENTER);
+        moviesBtn.setBackgroundColor(GOLD);
+        moviesBtn.setPadding(0, dp(12), 0, dp(12));
+        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(-1, -2);
+        mlp.setMargins(dp(14), dp(10), dp(14), 0);
+        moviesBtn.setLayoutParams(mlp);
+        moviesBtn.setFocusable(true);
+        moviesBtn.setOnClickListener(v -> startActivity(new Intent(this, MoviesActivity.class)));
+        root.addView(moviesBtn);
+
         EditText search = new EditText(this);
         search.setHint("ابحث عن قناة...");
         search.setHintTextColor(0xFF777777); search.setTextColor(Color.WHITE);
@@ -222,6 +235,14 @@ public class MainActivity extends Activity {
                 i.putExtra("url", c.optString("u"));
                 i.putExtra("ua", c.optString("a"));
                 i.putExtra("referer", c.optString("r"));
+                JSONArray alts = new JSONArray();
+                String base = c.optString("n").toLowerCase().replaceAll("[^\\p{L}\\p{N}]", "");
+                for (JSONObject o : all) {
+                    String on = o.optString("n").toLowerCase().replaceAll("[^\\p{L}\\p{N}]", "");
+                    if (on.equals(base) && !o.optString("u").equals(c.optString("u"))) alts.put(o);
+                    if (alts.length() >= 8) break;
+                }
+                i.putExtra("alts", alts.toString());
                 startActivity(i);
             });
         }

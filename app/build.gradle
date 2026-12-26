@@ -9,6 +9,11 @@ android {
         targetSdk 35
         versionCode ciVersion
         versionName "1.0.${ciVersion}"
+        resConfigs 'ar', 'en'
+    }
+    buildTypes {
+        debug { minifyEnabled true; shrinkResources true; proguardFiles getDefaultProguardFile('proguard-android-optimize.txt') }
+        release { minifyEnabled true; shrinkResources true; proguardFiles getDefaultProguardFile('proguard-android-optimize.txt') }
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
